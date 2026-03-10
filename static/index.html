@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pic Cutter (SAM)</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 24px; }
+      #canvasWrap { position: relative; display: inline-block; border: 1px solid #ddd; }
+      canvas { max-width: 100%; cursor: crosshair; }
+      #status { margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <h1>Pic Cutter - SAM Segmenter</h1>
+    <input id="imageInput" type="file" accept="image/*" />
+    <p>Click on the image to segment around that point.</p>
+
+    <div id="canvasWrap">
+      <canvas id="baseCanvas"></canvas>
+      <canvas id="maskCanvas" style="position:absolute; left:0; top:0;"></canvas>
+    </div>
+
+    <div id="status"></div>
+
+    <script>
+      const imageInput = document.getElementById('imageInput');
+      const baseCanvas = document.getElementById('baseCanvas');
+      const maskCanvas = document.getElementById('maskCanvas');
+      const baseCtx = baseCanvas.getContext('2d');
+      const maskCtx = maskCanvas.getContext('2d');
+      const statusEl = document.getElementById('status');
+
+      let selectedFile = null;
+      const baseImage = new Image();
+
+      imageInput.addEventListener('change', (event) => {
+        selectedFile = event.target.files?.[0] || null;
+        if (!selectedFile) return;
+        const url = URL.createObjectURL(selectedFile);
+        baseImage.onload = () => {
+          baseCanvas.width = baseImage.width;
+          baseCanvas.height = baseImage.height;
+          maskCanvas.width = baseImage.width;
+          maskCanvas.height = baseImage.height;
+          baseCtx.drawImage(baseImage, 0, 0);
+          maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+          statusEl.textContent = 'Image loaded. Click a point.';
+          URL.revokeObjectURL(url);
+        };
+        baseImage.src = url;
+      });
+
+      baseCanvas.addEventListener('click', async (event) => {
+        if (!selectedFile) {
+          statusEl.textContent = 'Please choose an image first.';
+          return;
+        }
+        const rect = baseCanvas.getBoundingClientRect();
+        const x = Math.round((event.clientX - rect.left) * (baseCanvas.width / rect.width));
+        const y = Math.round((event.clientY - rect.top) * (baseCanvas.height / rect.height));
+        statusEl.textContent = `Segmenting at (${x}, ${y})...`;
+
+        const form = new FormData();
+        form.append('image', selectedFile);
+        form.append('x_coord', String(x));
+        form.append('y_coord', String(y));
+
+        try {
+          const resp = await fetch('/segment', { method: 'POST', body: form });
+          const payload = await resp.json();
+          if (!resp.ok) {
+            statusEl.textContent = `Error: ${payload.detail || 'Unknown error'}`;
+            return;
+          }
+
+          const maskImg = new Image();
+          maskImg.onload = () => {
+            maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+            maskCtx.globalAlpha = 0.45;
+            maskCtx.drawImage(maskImg, 0, 0, maskCanvas.width, maskCanvas.height);
+            maskCtx.globalAlpha = 1;
+            statusEl.textContent = `Done. BBox: ${JSON.stringify(payload.bounding_box)}`;
+          };
+          maskImg.src = payload.mask_url + `?t=${Date.now()}`;
+        } catch (err) {
+          statusEl.textContent = `Request failed: ${err}`;
+        }
+      });
+    </script>
+  </body>
+</html>
